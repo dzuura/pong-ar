@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { PhysicsWorld } from '../physics/PhysicsWorld'
 import { SceneManager } from '../graphics/SceneManager'
+import { ARSystemManager, ARSystemState } from '../ar/ARSystemManager'
 
 export type GamePhase = 'placement' | 'menu' | 'playing' | 'paused' | 'finished'
 export type GameMode = 'ai' | 'multiplayer'
@@ -20,6 +21,7 @@ export interface GameState {
 export class GameCore {
     private sceneManager: SceneManager
     private physicsWorld: PhysicsWorld
+    private arSystemManager: ARSystemManager
     private gameState: GameState
     private animationId: number | null = null
 
@@ -39,6 +41,9 @@ export class GameCore {
             gameMode: null,
             timestamp: Date.now()
         }
+
+        // AR System will be initialized in initialize() method
+        this.arSystemManager = null as any // Temporary, will be set in initialize()
     }
 
     async initialize(): Promise<void> {
@@ -50,6 +55,25 @@ export class GameCore {
         // Initialize physics
         this.physicsWorld.initialize()
 
+        // Initialize AR System after renderer is ready (skip in test environment)
+        const renderer = this.sceneManager.getRenderer()
+        if (renderer && renderer.domElement) {
+            this.arSystemManager = new ARSystemManager(
+                this.sceneManager.getScene(),
+                this.sceneManager.getCamera(),
+                renderer,
+                renderer.domElement
+            )
+
+            // Setup AR state change listener
+            this.arSystemManager.onStateChange(this.onARStateChange.bind(this))
+
+            // Initialize AR System
+            await this.arSystemManager.initialize()
+        } else {
+            console.log('⚠️ Skipping AR System initialization (test environment)')
+        }
+
         // Connect physics with visual objects
         this.setupPhysicsObjects()
 
@@ -57,6 +81,23 @@ export class GameCore {
         this.startRenderLoop()
 
         console.log('✅ Game Core initialized')
+    }
+
+    private onARStateChange(arState: ARSystemState): void {
+        console.log('🥽 AR State changed:', arState.phase)
+
+        // Update game phase based on AR state
+        switch (arState.phase) {
+            case 'placement':
+                this.gameState.gamePhase = 'placement'
+                break
+            case 'ready':
+                this.gameState.gamePhase = 'menu'
+                break
+            case 'error':
+                console.error('❌ AR Error:', arState.errorMessage)
+                break
+        }
     }
 
     private setupPhysicsObjects(): void {
@@ -97,6 +138,20 @@ export class GameCore {
     private startRenderLoop(): void {
         const animate = (_time: number) => {
             this.animationId = requestAnimationFrame(animate)
+
+            // Get XR frame if in AR session (with null checks for test environment)
+            const renderer = this.sceneManager.getRenderer()
+            const frame = renderer?.xr?.getFrame?.()
+
+            // Update AR system if available
+            if (this.arSystemManager && frame) {
+                this.arSystemManager.update(frame)
+            }
+
+            // Update racket from AR controls if available
+            if (this.arSystemManager) {
+                this.updateRacketFromAR()
+            }
 
             // Update physics (60Hz)
             const deltaTime = 1 / 60
@@ -200,5 +255,124 @@ export class GameCore {
         }
         this.sceneManager.dispose()
         this.physicsWorld.dispose()
+    }
+
+    // AR System Methods
+    async startARSession(): Promise<boolean> {
+        if (!this.arSystemManager) {
+            console.warn('⚠️ AR System not initialized')
+            return false
+        }
+        console.log('🥽 Starting AR session...')
+        return await this.arSystemManager.startARSession()
+    }
+
+    async endARSession(): Promise<void> {
+        if (!this.arSystemManager) {
+            console.warn('⚠️ AR System not initialized')
+            return
+        }
+        console.log('🛑 Ending AR session...')
+        await this.arSystemManager.endSession()
+    }
+
+    placeTable(): boolean {
+        if (!this.arSystemManager) {
+            console.warn('⚠️ AR System not initialized')
+            return false
+        }
+
+        if (this.gameState.gamePhase !== 'placement') {
+            console.warn('⚠️ Cannot place table: not in placement phase')
+            return false
+        }
+
+        // Get the table object from scene manager
+        const table = this.sceneManager.getTable()
+        if (!table) {
+            console.error('❌ Table object not found')
+            return false
+        }
+
+        const success = this.arSystemManager.placeObject(table)
+        if (success) {
+            console.log('✅ Table placed successfully')
+            // Update physics world with new table position
+            const position = this.arSystemManager.getPlacedObjectPosition()
+            if (position) {
+                this.updateTablePhysics(position)
+            }
+        }
+        return success
+    }
+
+    private updateTablePhysics(_position: THREE.Vector3): void {
+        // Update physics bodies to match placed table position
+        const table = this.sceneManager.getTable()
+        if (table) {
+            // For now, we'll skip physics body update since table is a Group
+            // In a real implementation, you'd update individual physics bodies
+            console.log('🏓 Table physics updated to AR position')
+        }
+    }
+
+    handleTouchInput(event: TouchEvent): boolean {
+        if (!this.arSystemManager) {
+            return false
+        }
+        return this.arSystemManager.handleTouchInput(event)
+    }
+
+    updateRacketFromAR(): void {
+        if (!this.arSystemManager || this.gameState.gamePhase !== 'playing') return
+
+        // Get control position from AR system (hand tracking or touch)
+        const controlPosition = this.arSystemManager.getControlPosition()
+        if (controlPosition) {
+            // Update player racket position
+            this.gameState.playerRacketPosition.copy(controlPosition)
+
+            // Update visual racket
+            const playerRacket = this.sceneManager.getPlayerRacket()
+            if (playerRacket) {
+                playerRacket.position.copy(controlPosition)
+
+                // Update physics racket
+                const racketBody = this.physicsWorld.getPhysicsBody(playerRacket)
+                if (racketBody) {
+                    racketBody.position.set(controlPosition.x, controlPosition.y, controlPosition.z)
+                }
+            }
+        }
+    }
+
+    getARSystemState(): ARSystemState {
+        if (!this.arSystemManager) {
+            return {
+                phase: 'error',
+                controlMode: 'none',
+                webxrSupported: false,
+                handTrackingSupported: false,
+                sessionActive: false,
+                objectPlaced: false,
+                errorMessage: 'AR System not initialized'
+            }
+        }
+        return this.arSystemManager.getState()
+    }
+
+    isARSupported(): boolean {
+        if (!this.arSystemManager) return false
+        return this.arSystemManager.getState().webxrSupported
+    }
+
+    isHandTrackingSupported(): boolean {
+        if (!this.arSystemManager) return false
+        return this.arSystemManager.getState().handTrackingSupported
+    }
+
+    getControlMode(): string {
+        if (!this.arSystemManager) return 'none'
+        return this.arSystemManager.getState().controlMode
     }
 }

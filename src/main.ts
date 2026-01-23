@@ -16,7 +16,7 @@ class App {
 
             // Initialize core systems
             await this.gameCore.initialize()
-            await this.uiManager.initialize()
+            await this.uiManager.initialize(this.gameCore)
 
             // Hide loading screen
             const loadingElement = document.getElementById('loading')

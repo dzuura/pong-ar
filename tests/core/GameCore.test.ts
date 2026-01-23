@@ -9,7 +9,12 @@ jest.mock('../../src/graphics/SceneManager', () => {
       dispose: jest.fn(),
       getScene: jest.fn(),
       getCamera: jest.fn(),
-      getRenderer: jest.fn(),
+      getRenderer: jest.fn().mockReturnValue({
+        xr: {
+          enabled: false,
+          getFrame: jest.fn()
+        }
+      }),
       getTable: jest.fn(),
       getBall: jest.fn(),
       getPlayerRacket: jest.fn(),
@@ -203,8 +208,11 @@ describe('GameCore', () => {
     test('should update timestamp when getting game state', () => {
       const gameState1 = gameCore.getGameState()
 
-      // Wait a bit
-      jest.advanceTimersByTime(100)
+      // Wait a bit using real time
+      const startTime = Date.now()
+      while (Date.now() - startTime < 10) {
+        // Small delay
+      }
 
       const gameState2 = gameCore.getGameState()
 

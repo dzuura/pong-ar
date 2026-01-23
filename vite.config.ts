@@ -4,9 +4,9 @@ export default defineConfig({
     server: {
         host: true, // Allow external connections for mobile testing
         port: 3000,
-        https: {
-            // For WebXR compatibility
-        }
+        // https: {
+        //     // For WebXR compatibility
+        // }
     },
     build: {
         target: 'es2020',
